@@ -22,7 +22,7 @@ jobs:
       # Exact pin: setup-uv does not publish a floating major tag for every line,
       # so @v<major> cannot be relied on. Dependabot keeps it current.
       - name: Install uv
-        uses: astral-sh/setup-uv@v9.0.0
+        uses: astral-sh/setup-uv@v10.0.1
 
       - name: The tag must match the version in the tree
         run: |
@@ -138,7 +138,7 @@ jobs:
       # body_path plus generate_release_notes: the action documents the body as
       # pre-pended to the generated notes, so the changelog leads and the commit and
       # pull-request summary follows it.
-      - uses: softprops/action-gh-release@v3.0.2
+      - uses: softprops/action-gh-release@v3.0.3
         with:
           body_path: release_body.md
           generate_release_notes: true
