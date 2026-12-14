@@ -53,6 +53,15 @@ def _cache_put(url: str, data: dict) -> None:
         _cache[url] = (time.time(), data)
 
 
+_last_response = {"help.sap.com": "unknown", "community.sap.com": "unknown"}
+
+
+def source_status() -> dict:
+    """Last uncached request per host. Never retain queries or response bodies."""
+    with _cache_lock:
+        return _last_response.copy()
+
+
 def get_json(url: str, *, referer: str | None = None,
              use_cache: bool = True) -> tuple[dict | None, str | None]:
     """Return (data, error). The error is a human-readable string, never an exception."""
@@ -61,6 +70,18 @@ def get_json(url: str, *, referer: str | None = None,
         if cached is not None:
             return cached, None
 
+    data, error = _request_json(url, referer)
+    host = urllib.parse.urlsplit(url).hostname
+    with _cache_lock:
+        if host in _last_response:
+            _last_response[host] = "ok" if not error else (
+                "challenge" if "Cloudflare" in error else "error")
+    if use_cache and data is not None:
+        _cache_put(url, data)
+    return data, error
+
+
+def _request_json(url: str, referer: str | None) -> tuple[dict | None, str | None]:
     headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
     if referer:
         headers["Referer"] = referer
@@ -69,8 +90,10 @@ def get_json(url: str, *, referer: str | None = None,
         with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
-        return None, (f"SAP responded {exc.code} {exc.reason}. A 4xx usually means the "
-                      "portal changed its request format (see sap_help_mcp/probe.py).")
+        with exc:
+            if exc.code == 403 and (exc.headers or {}).get("cf-mitigated") == "challenge":
+                return None, "HTTP 403: Cloudflare requires browser verification."
+            return None, f"SAP responded HTTP {exc.code} {exc.reason}."
     except urllib.error.URLError as exc:
         return None, f"Network unreachable or timed out: {exc.reason}"
     except Exception as exc:                      # noqa: BLE001 — networking, anything goes
@@ -84,8 +107,6 @@ def get_json(url: str, *, referer: str | None = None,
     if not isinstance(data, dict):
         return None, "Response was JSON but not an object — the format changed."
 
-    if use_cache:
-        _cache_put(url, data)
     return data, None
 
 
