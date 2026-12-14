@@ -13,7 +13,7 @@ from typing import Optional
 from pydantic import Field
 
 from . import __version__, community, helpportal
-from .fetcher import cache_stats
+from .fetcher import cache_stats, source_status
 
 
 def _safe(fn, *args, **kwargs) -> dict:
@@ -32,13 +32,13 @@ def register(mcp) -> None:
             "Query IN ENGLISH against SAP documentation. Feature names, transaction "
             "codes, IMG paths, field names and message numbers all work.")),
         product: Optional[str] = Field(None, description=(
-            "Restrict to a product line: SAP_ERP (ECC 6.0), SAP_S4HANA_ON_PREMISE, "
+            "Restrict to a product line: SAP_ERP (ECC 6.0), SAP_S4HANA_ON-PREMISE, "
             "SAP_S4HANA_CLOUD, SUPPORT_CONTENT (the Expert Content wiki — support "
             "FAQs and troubleshooting guides). Without a filter the portal returns "
-            "every line including ByDesign, so read the product field of each result.")),
+            "every line including ByDesign, so check product_id in each result.")),
         version: Optional[str] = Field(None, description=(
-            "Pin a version exactly as a previous search reported it (e.g. 6.18.latest). "
-            "Rarely needed.")),
+            "Use version_id from a result (e.g. 2021.002 for S/4HANA 2021 FPS02). "
+            "Pair it with product_id to search a specific edition.")),
         limit: int = Field(8, ge=1, le=20, description="How many results to return."),
     ) -> dict:
         """PRIMARY search over SAP documentation: help.sap.com, queried live.
@@ -128,6 +128,7 @@ def register(mcp) -> None:
             "read_endpoints": [helpportal.METADATA_URL, helpportal.PAGE_URL],
             "community_endpoint": community.LIQL_URL,
             "cache": cache_stats(),
+            "last_uncached_request": source_status(),
             "note": ("The help.sap.com endpoints are not publicly documented and may "
                      "change. Live check: python -m sap_help_mcp.probe"),
         }

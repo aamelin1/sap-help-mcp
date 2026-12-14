@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] — 2026-12-14
+
+### Added
+
+- Search results include machine-readable `product_id` and `version_id` alongside display names.
+- When a product and version are pinned and title matches are weak, SAP Help search
+  checks up to five additional topics from the same product. Only pages opened in
+  the requested edition can supply a new result. Their excerpts come from that edition.
+- `sap_help_status` reports the last uncached request per host. HTTP errors now
+  distinguish a Cloudflare browser challenge from a missing page.
+
+### Fixed
+
+- Corrected the S/4HANA on-premise product filter and retained the old spelling as an alias.
+- SAP Help search ranks title matches first and removes duplicate page URLs.
+- SAP Help reads check the release and reject mismatched topics. The last part
+  stops pagination and out-of-range requests return an explicit error.
+
+Community search and reading still use the existing API. A browser challenge can
+prevent access.
+
 ## [1.2.3] — 2026-08-03
 
 ### Fixed

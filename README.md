@@ -208,9 +208,13 @@ splitting in new general ledger"*.
   own question in any language; the assistant is instructed to translate it into SAP
   terminology itself (*«переоценка валюты»* → *foreign currency valuation*).
 * **Filter by product line when you know it.** `SAP_ERP` is ECC 6.0,
-  `SAP_S4HANA_ON_PREMISE` and `SAP_S4HANA_CLOUD` are what they say, and
+  `SAP_S4HANA_ON-PREMISE` and `SAP_S4HANA_CLOUD` are what they say, and
   `SUPPORT_CONTENT` is the support Expert Content wiki. Without a filter the portal
-  happily returns ByDesign pages.
+  also returns ByDesign pages. Reuse `product_id` and `version_id` from search
+  results. For example, S/4HANA 2021 FPS02 uses `product="SAP_S4HANA_ON-PREMISE"`
+  and `version="2021.002"`. When title matches are weak, the server checks up to
+  five additional topics against the requested edition. Results marked
+  `verified_for_version` have been opened in that edition.
 * **Rephrase once or twice if the results are thin.** It helps more than anything
   else, and the assistant is told to do it.
 * **The forum is the forum.** `sap_community_search` returns field experience, not truth.
