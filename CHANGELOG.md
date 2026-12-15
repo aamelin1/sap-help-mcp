@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] — 2026-12-15
+
+### Fixed
+
+- With product and version selected, SAP Help search checks technical identifiers
+  such as `FAGL_FCV`, `F110` and `MIRO` against the requested edition. A code can
+  appear anywhere in the topic, including after the first read part. Excerpts
+  show the matching text. A similar name or a hit in another release is insufficient.
+- Rank up to 20 hits per search before applying the output limit. Check at most
+  five distinct candidate pages. Use guide titles, topic text and direct program
+  references to distinguish similar titles and support longer English queries.
+- Search and read responses include `guide` when available. A failed candidate
+  request marks the search as partial.
+
 ## [1.3.0] — 2026-12-14
 
 ### Added
@@ -194,6 +208,8 @@ First public release.
   (`.mcpb`, server type `uv`) for one-click installation in Claude Desktop.
 - Offline test suite and `python -m sap_help_mcp.probe` for live source checks.
 
+[1.3.1]: https://github.com/aamelin1/sap-help-mcp/releases/tag/v1.3.1
+[1.3.0]: https://github.com/aamelin1/sap-help-mcp/releases/tag/v1.3.0
 [1.2.3]: https://github.com/aamelin1/sap-help-mcp/releases/tag/v1.2.3
 [1.2.2]: https://github.com/aamelin1/sap-help-mcp/releases/tag/v1.2.2
 [1.2.1]: https://github.com/aamelin1/sap-help-mcp/releases/tag/v1.2.1

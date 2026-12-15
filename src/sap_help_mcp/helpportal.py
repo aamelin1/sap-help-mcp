@@ -93,6 +93,7 @@ def _hits(query: str, product: str, version: str, limit: int) -> tuple[list, str
         rows.append({
             "title": html.unescape(h.get("title") or "").strip(),
             "url": _edition_url(url, vid) if vid else url,
+            "guide": h.get("deliverableTitle") or "",
             "product": h.get("product") or pid, "product_id": pid,
             "version": h.get("version") or vid, "version_id": vid,
             "snippet": html.unescape(re.sub(r"<[^>]+>", "", h.get("snippet") or "")).strip(),
@@ -128,23 +129,112 @@ def _score(query: str, title: str) -> int:
     return int(all(t in words or (len(t) > 3 and t + "s" in words) for t in terms))
 
 
-def _verified(row: dict, query: str, product: str, version: str) -> dict | None:
+def _identifiers(query: str) -> set[str]:
+    """Recognize ABAP names, transaction codes and standalone uppercase keys."""
+    tokens = re.findall(r"\w+", query)
+    return {t.casefold() for t in tokens if re.fullmatch(r"[A-Za-z]\w+", t) and (
+        "_" in t or (len(t) >= 3 and any(c.isdigit() for c in t))
+        or (len(t) >= 4 and t.isupper() and (len(tokens) == 1 or not query.isupper()))
+    )}
+
+
+def _usage(text: str, codes: set[str]) -> int:
+    """A direct instruction is stronger evidence than an incidental mention."""
+    # SAP transaction directories pair an Activity column with a Transaction column.
+    if codes:
+        for header in re.finditer(r"\bactivity[\s|]+transaction\b", text, re.I):
+            if codes.intersection(_words(text[header.end():header.end() + 160])):
+                return 3
+    best = 0
+    for m in re.finditer(r"\b(program|report|transaction)\s*[:(`]*\s*(\w+)\b", text, re.I):
+        if not codes or m[2].casefold() in codes:
+            if codes or "_" in m[2] or any(c.isdigit() for c in m[2]):
+                direct = m[1].lower() == "program" and "(" not in m[0]
+                best = max(best, 2 if direct else 1)
+    return best
+
+
+class _Match:
+    def __init__(self, query: str):
+        self.codes = _identifiers(query)
+        terms = [w for w in _words(query) if w not in self.codes]
+        self.phrase = " ".join(terms)
+        self.keywords = set(terms) - {"a", "an", "the", "of", "for", "in", "on", "and", "to"}
+
+    def rank(self, row: dict) -> tuple:
+        title = row["title"]
+        body = row["snippet"]
+        words = set(_words(title))
+        guide = set(_words(row.get("guide", "")))
+        evidence = words | set(_words(body))
+        code_hit = bool(self.codes) and self.codes <= evidence
+        tier = _score(self.phrase, title)
+        # A query may qualify a topic with its guide or include extra context.
+        # Require two meaningful title words and evidence for the rest.
+        overlap = self.keywords & words
+        if not tier and len(overlap) >= 2 and self.keywords <= evidence | guide:
+            tier = 1
+            if words == overlap and self.keywords <= words | guide:
+                tier = 3
+        phrase_hit = tier in (1, 2) and self.phrase in " ".join(body.casefold().split())
+        if phrase_hit:
+            tier = 2
+        usage = _usage(body, self.codes)
+        # Migration prerequisites often mention transactions only in passing.
+        migration = {"migration", "objects"} <= guide and "migration" not in self.keywords
+        return (code_hit, tier, phrase_hit, not migration, usage == 3, len(self.codes & words),
+                usage, len(self.keywords & guide), len(overlap), -len(words) if tier else 0)
+
+
+def _verified(row: dict, match: _Match, product: str, version: str) -> dict | None:
     url = _edition_url(row["url"], version)
-    page = read(url)
-    if ("error" in page or page["product_id"] != product or page["version_id"] != version
-            or not _score(query, page["title"])):
+    page = _read_page(url)
+    if page.get("request_failed"):
+        # A topic from a newer release may simply not exist in this edition.
+        if page["error"].startswith("SAP responded HTTP 404 "):
+            return None
+        return page
+    if "error" in page or page["product_id"] != product or page["version_id"] != version:
         return None
-    return {
-        "title": page["title"], "url": url, "snippet": " ".join(page["content"].split())[:400],
+    text = " ".join(page["content"].split())
+    verified = {
+        "title": page["title"], "url": url, "snippet": text, "guide": page["guide"],
         "product": page["product_name"], "product_id": product,
         "version": page["version_name"], "version_id": version,
         "verified_for_version": True,
     }
+    rank = match.rank(verified)
+    if not (rank[0] if match.codes else rank[1]):
+        return None
+    return verified
+
+
+def _excerpt(text: str, codes: set[str]) -> str:
+    """Keep the matching identifier visible even beyond the first read part."""
+    start = 0
+    if codes:
+        pos = next((m.start() for m in re.finditer(r"\w+", text)
+                    if m[0].casefold() in codes), 0)
+        start = max(0, pos - 140)
+    return text[start:start + 400]
+
+
+def _candidates(rows: list, match: _Match) -> list:
+    # Same topic in several releases costs only one lookup in the target edition.
+    ordered = sorted(rows, key=match.rank, reverse=True)
+    by_path = {}
+    for row in ordered:
+        if not match.codes and not match.rank(row)[1]:
+            continue
+        by_path.setdefault(urllib.parse.urlsplit(row["url"]).path, row)
+        if len(by_path) == MAX_CANDIDATES:
+            break
+    return list(by_path.values())
 
 
 def search(query: str, *, product: str = "", version: str = "",
            limit: int = 10) -> dict:
-    """Prefer title matches. Only promote topics opened in the selected edition."""
+    """Rank topics and verify additional matches in the selected edition."""
     if not (query or "").strip():
         return {"error": "Empty query."}
     product, version = product.strip(), version.strip()
@@ -153,36 +243,45 @@ def search(query: str, *, product: str = "", version: str = "",
     if any(c.isspace() for c in version):
         return {"error": "Use version_id (e.g. 2021.002) instead of a display name."}
     limit = min(20, max(1, limit))
-    rows, err = _hits(query, product, version, limit)
+    match = _Match(query)
+    rows, err = _hits(query, product, version, 20)
     if err:
         return {"error": err, "query": query, "endpoint": SEARCH_URL}
 
     result = {"query": query, "source": "help.sap.com"}
-    if product and version and not any(_score(query, r["title"]) >= 2 for r in rows):
-        # Search other editions only for topic identifiers. Never copy their snippets.
-        broad, err = _hits(query, product, "", MAX_CANDIDATES)
+    if product and version and (match.codes or not any(
+            _score(query, r["title"]) >= 2 for r in rows)):
+        broad, err = _hits(query, product, "", 20)
         if err:
             result["partial"] = "Could not check additional topics. " + err
-        else:
-            candidates = _unique([r for r in broad if _score(query, r["title"])])
-            if candidates:
-                with ThreadPoolExecutor(max_workers=MAX_CANDIDATES) as pool:
-                    pages = pool.map(lambda r: _verified(r, query, product, version),
-                                     candidates[:MAX_CANDIDATES])
-                    rows = [page for page in pages if page] + rows
+        # The portal also returns fuzzy code matches within the selected version.
+        # Require exact tokens on the page even for those hits.
+        if match.codes:
+            broad, rows = rows + broad, []
+        candidates = _candidates(broad, match)
+        if candidates:
+            with ThreadPoolExecutor(max_workers=MAX_CANDIDATES) as pool:
+                pages = list(pool.map(lambda r: _verified(r, match, product, version), candidates))
+            if any(p and "error" in p for p in pages):
+                result.setdefault("partial", "Some candidate pages could not be fetched.")
+            rows = [p for p in pages if p and "error" not in p] + rows
 
     rows = _unique(rows)
-    rows.sort(key=lambda r: _score(query, r["title"]), reverse=True)
-    result.update(results=rows[:limit], found=min(limit, len(rows)))
-    if not rows:
+    rows.sort(key=match.rank, reverse=True)
+    rows = rows[:limit]
+    for row in rows:
+        if row.get("verified_for_version"):
+            row["snippet"] = _excerpt(row["snippet"], match.codes)
+    result.update(results=rows, found=len(rows))
+    if not rows and "partial" not in result:
         result["note"] = "No matching pages for these filters. Try different English terms."
-    else:
+    elif rows:
         result["hint"] = ("Read the full text with sap_help_read(url). Reuse product_id and "
                           "version_id for filters, e.g. SAP_S4HANA_ON-PREMISE and 2021.002.")
     return result
 
 
-def read(ref: str, *, part: int = 1) -> dict:
+def _read_page(ref: str) -> dict:
     """Full text of a help.sap.com page by its URL (the url from sap_help_search)."""
     ref = (ref or "").strip()
     m = DOCS_PATH_RE.fullmatch(urllib.parse.urlsplit(ref).path)
@@ -196,9 +295,6 @@ def read(ref: str, *, part: int = 1) -> dict:
     version = (qs.get("version") or [""])[0]
     language = (qs.get("locale") or ["en-US"])[0]
 
-    if part < 1:
-        return {"error": "Part numbers start at 1."}
-
     meta_url = build_url(METADATA_URL, {
         "product_url": product_url,
         "topic_url": f"{loio}.html",
@@ -211,7 +307,7 @@ def read(ref: str, *, part: int = 1) -> dict:
     })
     meta, err = get_json(meta_url, referer=BASE)
     if err:
-        return {"error": err, "step": "deliverableMetadata"}
+        return {"error": err, "step": "deliverableMetadata", "request_failed": True}
 
     mdata = (meta or {}).get("data") or {}
     deliverable = mdata.get("deliverable") or {}
@@ -236,7 +332,7 @@ def read(ref: str, *, part: int = 1) -> dict:
         "deliverableInfo": "1", "deliverable_id": deliverable_id,
         "buildNo": build_no, "file_path": file_path}), referer=BASE)
     if err:
-        return {"error": err, "step": "pagecontent"}
+        return {"error": err, "step": "pagecontent", "request_failed": True}
 
     pdata = (page or {}).get("data") or {}
     body = pdata.get("body") or ""
@@ -246,12 +342,7 @@ def read(ref: str, *, part: int = 1) -> dict:
     text = html_to_markdown(body).strip()
     if not text:
         return {"error": "The page has no readable text.", "step": "pagecontent"}
-    total_parts = max(1, (len(text) + MAX_TEXT_CHARS - 1) // MAX_TEXT_CHARS)
-    if part > total_parts:
-        return {"error": "Part exceeds the page length.", "total_parts": total_parts}
-    chunk = text[(part - 1) * MAX_TEXT_CHARS: part * MAX_TEXT_CHARS]
-
-    out = {
+    return {
         "title": ((pdata.get("currentPage") or {}).get("t")
                   or deliverable.get("title") or loio),
         "url": ref,
@@ -261,11 +352,26 @@ def read(ref: str, *, part: int = 1) -> dict:
         "version": actual or "latest",
         "version_id": actual or "",
         "version_name": deliverable.get("versionName") or actual or "latest",
-        "part": part,
-        "total_parts": total_parts,
-        "content": chunk,
+        "guide": (pdata.get("deliverable") or {}).get("title") or "",
+        "content": text,
         "source": "help.sap.com",
     }
+
+
+def read(ref: str, *, part: int = 1) -> dict:
+    """Return a single MCP-sized part of a topic."""
+    if part < 1:
+        return {"error": "Part numbers start at 1."}
+    out = _read_page(ref)
+    if "error" in out:
+        return out
+    text = out["content"]
+    total_parts = max(1, (len(text) + MAX_TEXT_CHARS - 1) // MAX_TEXT_CHARS)
+    if part > total_parts:
+        return {"error": "Part exceeds the page length.", "total_parts": total_parts}
+    chunk = text[(part - 1) * MAX_TEXT_CHARS: part * MAX_TEXT_CHARS]
+
+    out.update(part=part, total_parts=total_parts, content=chunk)
     if part < total_parts:
         out["more"] = f"Part {part} of {total_parts}; next: sap_help_read(url, part={part + 1})."
     return out

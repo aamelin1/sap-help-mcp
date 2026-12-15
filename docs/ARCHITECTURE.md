@@ -54,7 +54,7 @@ exactly what the tests do.
 
 ## sap_help_search: searching help.sap.com
 
-One GET against the portal's search facade:
+Each search pass uses the portal's search facade:
 
 ```
 GET https://help.sap.com/http.svc/elasticsearch
@@ -62,13 +62,18 @@ GET https://help.sap.com/http.svc/elasticsearch
     &state=PRODUCTION,TEST,DRAFT
     &transtype=standard,html          ← readable types only: a PDF in the result list
     &product=<filter>&version=<pin>     is noise, it cannot be opened via pagecontent
-    &to=<limit-1>&advancedSearch=0&excludeNotSearchable=1
+    &to=19&advancedSearch=0&excludeNotSearchable=1
 ```
 
 The endpoint is not publicly documented — the request shape was derived from
 [mcp-sap-docs](https://github.com/marianfoo/mcp-sap-docs) (Apache 2.0, see NOTICE) and
-verified live. The portal does the ranking; the only levers on our side are the
-`product` and `version` filters.
+verified live. Search ranks up to 20 hits before applying the caller's limit.
+A product and version pin enables a second pass without the version filter for
+weak titles and technical names. The second pass supplies candidate URLs only.
+At most five distinct paths are opened in the requested edition. Code queries
+also check direct hits against the full topic. Only whole tokens qualify.
+Ranking considers title coverage, guide context and program or transaction
+references. Snippets are cut after ranking, so late matches remain visible.
 
 One fact worth knowing: the portal indexes the `SUPPORT_CONTENT` space — the support
 Expert Content wiki (FAQs, troubleshooting guides). That is precisely why this server

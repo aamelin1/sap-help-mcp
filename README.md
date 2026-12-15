@@ -212,9 +212,15 @@ splitting in new general ledger"*.
   `SUPPORT_CONTENT` is the support Expert Content wiki. Without a filter the portal
   also returns ByDesign pages. Reuse `product_id` and `version_id` from search
   results. For example, S/4HANA 2021 FPS02 uses `product="SAP_S4HANA_ON-PREMISE"`
-  and `version="2021.002"`. When title matches are weak, the server checks up to
-  five additional topics against the requested edition. Results marked
-  `verified_for_version` have been opened in that edition.
+  and `version="2021.002"`. For weak title matches or technical identifiers,
+  the server checks up to five distinct topics in the requested edition.
+  Results marked `verified_for_version` have been opened in that edition.
+* **Use the technical name or include the guide.** Try `FAGL_FCV` or
+  `Document Splitting in General Ledger Accounting`. Check `guide` to distinguish
+  identical titles. Use uppercase for letter-only codes such as `MIRO`. With
+  both filters set, recognized identifiers must occur as whole tokens in the
+  topic title or text. The candidate pool is bounded, so an empty result
+  does not prove a feature is missing from that release.
 * **Rephrase once or twice if the results are thin.** It helps more than anything
   else, and the assistant is told to do it.
 * **The forum is the forum.** `sap_community_search` returns field experience, not truth.
