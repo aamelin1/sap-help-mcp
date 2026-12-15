@@ -30,7 +30,8 @@ def register(mcp) -> None:
     def sap_help_search(
         query: str = Field(description=(
             "Query IN ENGLISH against SAP documentation. Feature names, transaction "
-            "codes, IMG paths, field names and message numbers all work.")),
+            "codes, IMG paths, field names or message numbers. Use uppercase for "
+            "technical names (FAGL_FCV, MIRO). Include the guide to narrow a topic.")),
         product: Optional[str] = Field(None, description=(
             "Restrict to a product line: SAP_ERP (ECC 6.0), SAP_S4HANA_ON-PREMISE, "
             "SAP_S4HANA_CLOUD, SUPPORT_CONTENT (the Expert Content wiki — support "
